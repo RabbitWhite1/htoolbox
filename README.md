@@ -55,6 +55,12 @@ Adaptive CPU + memory load generator that keeps total system usage near a target
 
 - Component README: [htoolbox/ballast/README.md](htoolbox/ballast/README.md)
 
+### gnomectl
+
+Controls GNOME Wayland screen power, including over SSH, without changing power management settings or the lock state.
+
+- Component README: [htoolbox/gnomectl/README.md](htoolbox/gnomectl/README.md)
+
 ### singularity (smagic)
 
 Wrapper script for common singularity command workflows.

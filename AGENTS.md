@@ -8,10 +8,12 @@ This file provides guidance to AI coding agents working with code in this reposi
 
 ## Entry points
 
-Two are regular Python console scripts (declared in `pyproject.toml` `[project.scripts]`):
+Regular Python console scripts (declared in `pyproject.toml` `[project.scripts]`):
 
 - `tmuxer` → `htoolbox.tmuxer.tmuxer:main` — builds tmux sessions/windows/panes from CLI flags or YAML/JSON5 config (`test.yaml` is a sample config).
 - `vd` → `htoolbox.downloader.vd:main` — batched video downloader.
+- `ballast` → `htoolbox.ballast.ballast:main` — adaptive CPU and memory load generator.
+- `gnomectl` → `htoolbox.gnomectl.gnomectl:main` — controls GNOME Wayland screen power through Mutter's session D-Bus API.
 
 Three are shell scripts shipped via `[tool.setuptools] script-files` (installed onto PATH as-is, not importable):
 
@@ -44,5 +46,6 @@ There is no test suite.
 
 ## Notes
 
+- Use English throughout the project's code, including identifiers, comments, docstrings, and user-facing messages.
 - `ruff` ignores `F401`/`F403`/`F841` project-wide — unused imports/star-imports/unused vars are intentional and should not be "cleaned up" reflexively.
 - Each subpackage has its own `README.md`; consult it before changing behavior of a specific tool.
