@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
+
 FROM nvidia/cuda:13.0.2-devel-ubuntu24.04
 SHELL ["/bin/bash", "-lc"]
 

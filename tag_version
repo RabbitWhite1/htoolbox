@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
 
 set -euo pipefail
 

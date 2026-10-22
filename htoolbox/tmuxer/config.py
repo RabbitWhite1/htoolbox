@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
+
 from __future__ import annotations
 
 import re

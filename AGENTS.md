@@ -47,5 +47,6 @@ There is no test suite.
 ## Notes
 
 - Use English throughout the project's code, including identifiers, comments, docstrings, and user-facing messages.
+- Include the project's copyright notice and an `SPDX-License-Identifier: MIT` header in every code file. Keep any shebang on the first line.
 - `ruff` ignores `F401`/`F403`/`F841` project-wide — unused imports/star-imports/unused vars are intentional and should not be "cleaned up" reflexively.
 - Each subpackage has its own `README.md`; consult it before changing behavior of a specific tool.

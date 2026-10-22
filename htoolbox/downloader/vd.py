@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
+
 import argparse
 import multiprocessing as mp
 import os

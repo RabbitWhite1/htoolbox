@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
+
 """ballast -- adaptive CPU + memory load generator (Linux only, stdlib only).
 
 Keeps *total system* memory usage and/or *total system* CPU utilization near a

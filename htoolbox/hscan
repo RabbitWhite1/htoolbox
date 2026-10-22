@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
 
 # --- 配置 ---
 RETRY_INTERVAL=2
