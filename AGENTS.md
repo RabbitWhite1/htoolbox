@@ -13,7 +13,8 @@ Regular Python console scripts (declared in `pyproject.toml` `[project.scripts]`
 - `tmuxer` → `htoolbox.tmuxer.tmuxer:main` — builds tmux sessions/windows/panes from CLI flags or YAML/JSON5 config (`test.yaml` is a sample config).
 - `vd` → `htoolbox.downloader.vd:main` — batched video downloader.
 - `ballast` → `htoolbox.ballast.ballast:main` — adaptive CPU and memory load generator.
-- `gnomectl` → `htoolbox.gnomectl.gnomectl:main` — controls GNOME Wayland screen power through Mutter's session D-Bus API.
+- `hgnomectl` → `htoolbox.hgnomectl.hgnomectl:main` — controls GNOME Wayland screen power through Mutter's session D-Bus API.
+- `hpower` → `hpower:main` — read-only Linux CPU/GPU power and battery-flow monitor with English Rich tables; implementation is the root-level `hpower.py` module.
 
 Three are shell scripts shipped via `[tool.setuptools] script-files` (installed onto PATH as-is, not importable):
 

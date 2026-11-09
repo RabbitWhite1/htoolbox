@@ -1,4 +1,4 @@
-# HToolbox - gnomectl
+# HToolbox - hgnomectl
 
 Control GNOME Wayland screen power over the desktop user's session D-Bus,
 including from SSH. Requires a running GNOME Wayland session and `gdbus` on PATH.
@@ -7,9 +7,9 @@ Install HToolbox as described in the [project README](../../README.md).
 ## Usage
 
 ```sh
-gnomectl screen on
-gnomectl screen off
-gnomectl screen --help
+hgnomectl screen on
+hgnomectl screen off
+hgnomectl screen --help
 ```
 
 Both operations use `org.freedesktop.DBus.Properties.Set` on
@@ -28,19 +28,19 @@ Connect as the same user who is logged into the GNOME desktop:
 
 ```sh
 # Before starting a Moonlight stream that uses Sunshine KMS capture:
-ssh desktop-user@laptop 'gnomectl screen on'
+ssh desktop-user@laptop 'hgnomectl screen on'
 
 # After remote use has ended and you have confirmed GNOME is locked:
-ssh desktop-user@laptop 'gnomectl screen off'
+ssh desktop-user@laptop 'hgnomectl screen off'
 ```
 
-If `DBUS_SESSION_BUS_ADDRESS` is missing or empty, `gnomectl` uses
+If `DBUS_SESSION_BUS_ADDRESS` is missing or empty, `hgnomectl` uses
 `unix:path=/run/user/<current-user-uid>/bus` for its child process. An existing
 address is preserved. You can also specify the address explicitly on the target:
 
 ```sh
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
-gnomectl screen on
+hgnomectl screen on
 ```
 
 Screen power changes affect only the current runtime state. They do not write

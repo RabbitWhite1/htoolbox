@@ -55,11 +55,45 @@ Adaptive CPU + memory load generator that keeps total system usage near a target
 
 - Component README: [htoolbox/ballast/README.md](htoolbox/ballast/README.md)
 
-### gnomectl
+### hgnomectl
 
 Controls GNOME Wayland screen power, including over SSH, without changing power management settings or the lock state.
 
-- Component README: [htoolbox/gnomectl/README.md](htoolbox/gnomectl/README.md)
+- Component README: [htoolbox/hgnomectl/README.md](htoolbox/hgnomectl/README.md)
+
+### hpower
+
+Read-only Linux component power monitor with English Rich tables. The installed
+`hpower` command is implemented in [hpower.py](hpower.py).
+
+```bash
+hpower                         # refresh the table every 2 seconds
+hpower --once                  # print one sample and exit
+hpower --interval 5             # sample every 5 seconds
+hpower --no-gpu                 # never invoke nvidia-smi
+sudo "$(command -v hpower)"     # read root-only CPU RAPL counters, too
+```
+
+To run from this checkout without installing it:
+
+```bash
+~/.htoolbox/.venv/bin/python ~/.htoolbox/hpower.py --once
+sudo ~/.htoolbox/.venv/bin/python ~/.htoolbox/hpower.py
+```
+
+The table shows CPU package power, NVIDIA GPU power, their measured subtotal,
+battery charge/discharge power, and external supply status. RAPL package aliases
+and subdomains are not counted twice. Battery power is separate from the
+component subtotal. Missing sensors show `N/A`; display, memory, storage, fans,
+other devices, and conversion losses are not measured separately, so the
+subtotal is not whole-system consumption or charger input power.
+
+CPU power needs readable Linux RAPL counters, usually requiring root. GPU power
+requires the NVIDIA driver's `nvidia-smi`. Sleeping GPUs are skipped by default;
+`--wake-gpu` allows querying them and may increase power usage. A GPU query that
+times out is disabled for the rest of that run. In an interactive terminal the
+table updates in place; redirected output prints successive tables. Press
+Ctrl+C to stop. The tool changes no power settings or permissions.
 
 ### singularity (smagic)
 

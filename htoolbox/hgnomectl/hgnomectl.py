@@ -44,7 +44,8 @@ def set_screen_power(mode: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Control GNOME Wayland screen power without changing the lock state."
+        prog="hgnomectl",
+        description="Control GNOME Wayland screen power without changing the lock state.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     screen = commands.add_parser(
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         set_screen_power(SCREEN_MODES[args.state])
     except FileNotFoundError:
         print(
-            "gnomectl: gdbus was not found. Install it and ensure it is on PATH.",
+            "hgnomectl: gdbus was not found. Install it and ensure it is on PATH.",
             file=sys.stderr,
         )
         return 1
@@ -73,19 +74,19 @@ def main(argv: list[str] | None = None) -> int:
             exc.stderr.strip() or exc.stdout.strip() or "No error details returned."
         )
         print(
-            f"gnomectl: screen {args.state} failed (gdbus exit {exc.returncode}): {detail}\n"
+            f"hgnomectl: screen {args.state} failed (gdbus exit {exc.returncode}): {detail}\n"
             "Run as the GNOME desktop user and check DBUS_SESSION_BUS_ADDRESS.",
             file=sys.stderr,
         )
         return 1
     except subprocess.TimeoutExpired:
         print(
-            "gnomectl: the screen power request timed out after 10 seconds.",
+            "hgnomectl: the screen power request timed out after 10 seconds.",
             file=sys.stderr,
         )
         return 1
     except OSError as exc:
-        print(f"gnomectl: could not run gdbus: {exc}", file=sys.stderr)
+        print(f"hgnomectl: could not run gdbus: {exc}", file=sys.stderr)
         return 1
 
     print(f"Screen power {args.state} requested.")

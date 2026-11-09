@@ -1,6 +1,6 @@
 [project]
 name = "htoolbox"
-version = "0.10.9"
+version = "0.10.10"
 description = "This package includes various tools for developers."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,13 +22,15 @@ dev = [
 tmuxer = "htoolbox.tmuxer.tmuxer:main"
 vd = "htoolbox.downloader.vd:main"
 ballast = "htoolbox.ballast.ballast:main"
-gnomectl = "htoolbox.gnomectl.gnomectl:main"
+hgnomectl = "htoolbox.hgnomectl.hgnomectl:main"
+hpower = "hpower:main"
 
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
+py-modules = ["hpower"]
 script-files = [
     "htoolbox/vscode/codeit",
     "htoolbox/hscan",
