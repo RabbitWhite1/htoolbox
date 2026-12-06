@@ -3,7 +3,8 @@
 ## Usage
 
 ```sh
-usage: tmuxer [-h] [-n NUM_PANES] [-s SESSION] [-w WINDOW] [-p PANE] [--layout LAYOUT] [--kill] [-c CONFIG] [-P NAME=VALUE] [--dry] [-d]
+usage: tmuxer [-h] [-n NUM_PANES] [-s SESSION] [-w WINDOW] [-p PANE] [--layout LAYOUT] [--kill] [-c CONFIG] [-P NAME=VALUE] [--dry] [-d] [--setenv]
+              [-L SOCKET_NAME | -S SOCKET_PATH]
 
 Tmux session starter
 
@@ -22,6 +23,25 @@ options:
                         Define placeholder substitutions for config files; repeatable
   --dry                 Load and print config, then exit without starting tmux
   -d, --detach          Create and configure tmux session in detached mode without attaching
+  --setenv              Push the current environment into the tmux session via setenv so all windows inherit it
+  -L, --socket-name SOCKET_NAME
+                        Name of the tmux server socket, same as `tmux -L`
+  -S, --socket-path SOCKET_PATH
+                        Full path of the tmux server socket, same as `tmux -S`
+```
+
+### Using a Different tmux Server
+
+By default `tmuxer` talks to whichever server plain `tmux` would. `-L` and `-S` are passed through to every internal `tmux` call and mean the same as tmux's own options:
+
+- `-L <name>`: socket named `<name>` in the tmux socket directory (`$TMUX_TMPDIR/tmux-<UID>/`, `/tmp` by default).
+- `-S <path>`: socket at exactly `<path>`.
+
+The two are mutually exclusive. Each socket is a separate tmux server with its own sessions, so pass the same option to `tmux` later:
+
+```sh
+tmuxer -L work -s dev -d
+tmux -L work attach -t dev
 ```
 
 ### Using a Config File

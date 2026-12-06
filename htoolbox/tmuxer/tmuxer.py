@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Dict, Optional, Sequence
@@ -222,6 +223,19 @@ def main():
         action="store_true",
         help="Push the current environment into the tmux session via setenv so all windows inherit it",
     )
+    socket_group = parser.add_mutually_exclusive_group()
+    socket_group.add_argument(
+        "-L",
+        "--socket-name",
+        type=str,
+        help="Name of the tmux server socket, same as `tmux -L`",
+    )
+    socket_group.add_argument(
+        "-S",
+        "--socket-path",
+        type=str,
+        help="Full path of the tmux server socket, same as `tmux -S`",
+    )
 
     args = parser.parse_args()
 
@@ -251,7 +265,12 @@ def main():
             rich.print("Exiting since --dry specified.")
             return
 
-        service = Service()
+        service = Service(
+            socket_name=args.socket_name,
+            socket_path=(
+                os.path.expanduser(args.socket_path) if args.socket_path else None
+            ),
+        )
         env = dict(os.environ) if args.setenv else None
         command_jobs, session_name = service.create_session(config=session_config, env=env)
 
@@ -261,10 +280,13 @@ def main():
             return
 
         if os.environ.get("TMUX"):
+            attach_command = shlex.join(
+                [*service.tmux_command, "attach-session", "-t", session_name]
+            )
             rich.print(
                 "[yellow]Detected existing tmux session ($TMUX is set).[/yellow] "
                 "New session was created but auto-attach is skipped to keep your current tmux context. "
-                f"To force attach later, run: [bold]unset TMUX && tmux attach-session -t {session_name}[/bold]"
+                f"To force attach later, run: [bold]unset TMUX && {attach_command}[/bold]"
             )
             asyncio.run(service._dispatch_commands(command_jobs))
             return

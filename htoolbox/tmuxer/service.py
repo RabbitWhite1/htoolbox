@@ -24,37 +24,6 @@ class CommandJob:
     synchronized_panes: bool
 
 
-def tmux_run(
-    tmux_args, input=None, capture_output=False, timeout=None, check=False, **kwargs
-):
-    return subprocess.run(
-        ["tmux", *tmux_args],
-        input=input,
-        capture_output=capture_output,
-        timeout=timeout,
-        check=check,
-        **kwargs,
-    )
-
-
-async def tmux_run_async(tmux_args, capture_output=False, check=False, input=None):
-    """Async tmux runner using asyncio subprocesses — no threads."""
-    stdin = asyncio.subprocess.PIPE if input is not None else None
-    stdout = asyncio.subprocess.PIPE if capture_output else None
-    stderr = asyncio.subprocess.PIPE if capture_output else None
-    proc = await asyncio.create_subprocess_exec(
-        "tmux", *tmux_args, stdin=stdin, stdout=stdout, stderr=stderr
-    )
-    stdout_data, _ = await proc.communicate(input=input)
-    if check and proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, ["tmux", *tmux_args])
-    return subprocess.CompletedProcess(
-        args=["tmux", *tmux_args],
-        returncode=proc.returncode,
-        stdout=stdout_data.decode() if stdout_data else None,
-    )
-
-
 class Pane:
     def __init__(
         self, uid: int, index: int, service: Service, session: Session, window: Window
@@ -87,10 +56,10 @@ class Pane:
         chunk_size = 64
         for i in range(0, len(text), chunk_size):
             chunk = text[i : i + chunk_size]
-            await tmux_run_async(["load-buffer", "-b", buf_name, "-"], input=chunk.encode())
-            await tmux_run_async(["paste-buffer", "-t", target, "-d", "-p", "-b", buf_name])
+            await self.service.run_async(["load-buffer", "-b", buf_name, "-"], input=chunk.encode())
+            await self.service.run_async(["paste-buffer", "-t", target, "-d", "-p", "-b", buf_name])
         if enter:
-            await tmux_run_async(["send-keys", "-t", target, "C-m"])
+            await self.service.run_async(["send-keys", "-t", target, "C-m"])
         if not enter or not use_sentinel:
             return None
         sentinel = f"__TMUXER_{self._send_count}__"
@@ -123,13 +92,13 @@ class Pane:
         while asyncio.get_event_loop().time() < deadline:
             now = asyncio.get_event_loop().time()
             if now - last_ping >= ping_interval:
-                await tmux_run_async(
+                await self.service.run_async(
                     ["send-keys", "-t", f"%{self.uid}", ping_cmd, "C-m"]
                 )
                 if last_ping != float("-inf"):
                     ping_interval = min(ping_interval * 2, 16.0)
                 last_ping = now
-            result = await tmux_run_async(
+            result = await self.service.run_async(
                 ["capture-pane", "-t", f"%{self.uid}", "-p"],
                 capture_output=True,
             )
@@ -146,7 +115,7 @@ class Pane:
     def select(self) -> None:
         """Select this pane as active."""
         print(f"Focus on @{self.window.name} %{self.uid}")
-        tmux_run(["select-pane", "-t", f"%{self.uid}"])
+        self.service.run(["select-pane", "-t", f"%{self.uid}"])
 
 
 class Window:
@@ -171,17 +140,17 @@ class Window:
         if detach:
             cmd.append("-d")
         cmd.extend(["-t", f"@{self.uid}"])
-        tmux_run(cmd)
+        self.service.run(cmd)
         self.service.refresh()
 
     def select_layout(self, layout: str) -> None:
         """Set the layout of panes in a tmux window."""
-        tmux_run(["select-layout", "-t", f"@{self.uid}", layout])
+        self.service.run(["select-layout", "-t", f"@{self.uid}", layout])
 
     def select(self) -> None:
         """Select this window as active."""
         print(f"Focus on @{self.name}")
-        tmux_run(["select-window", "-t", f"@{self.uid}"])
+        self.service.run(["select-window", "-t", f"@{self.uid}"])
 
     def pane_by_index(self, pane_index: int, refresh: bool = True) -> Pane:
         """Return a pane in this window by its tmux pane index."""
@@ -192,7 +161,7 @@ class Window:
 
     def set_synchronize_panes(self, on: bool) -> None:
         """Enable or disable tmux synchronize-panes for this window."""
-        tmux_run(
+        self.service.run(
             [
                 "set-window-option",
                 "-t",
@@ -206,13 +175,13 @@ class Window:
         """Kill this tmux window."""
         cmd = ["kill-window", "-t", f"@{self.uid}"]
         if quiet:
-            tmux_run(
+            self.service.run(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         else:
-            tmux_run(cmd)
+            self.service.run(cmd)
         self.service.refresh()
 
     def __repr__(self):
@@ -252,7 +221,7 @@ class Session:
         cmd.extend(["-t", target])
         if window_name:
             cmd.extend(["-n", window_name])
-        tmux_run(cmd)
+        self.service.run(cmd)
         self.service.refresh()
         windows = self.windows(refresh=False)
         for w in windows:
@@ -284,19 +253,19 @@ class Session:
 
     def attach(self) -> None:
         """Attach to this tmux session."""
-        tmux_run(["attach-session", "-t", f"={self.name}"])
+        self.service.run(["attach-session", "-t", f"={self.name}"])
 
     def kill(self, quiet: bool = True) -> None:
         """Kill this tmux session."""
         cmd = ["kill-session", "-t", f"={self.name}"]
         if quiet:
-            tmux_run(
+            self.service.run(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         else:
-            tmux_run(cmd)
+            self.service.run(cmd)
         self.service.refresh()
 
     def __repr__(self):
@@ -312,11 +281,67 @@ class Session:
 
 
 class Service:
-    def __init__(self):
+    def __init__(
+        self,
+        socket_name: str | None = None,
+        socket_path: str | None = None,
+    ):
+        """Talk to one tmux server.
+
+        socket_name / socket_path select the server the same way as tmux's own
+        `-L` / `-S` global options. With neither, tmux picks its default server.
+        """
+        if socket_name and socket_path:
+            raise ValueError("socket_name and socket_path are mutually exclusive")
+        # Global options must precede the tmux subcommand.
+        self.tmux_command: list[str] = ["tmux"]
+        if socket_name:
+            self.tmux_command += ["-L", socket_name]
+        if socket_path:
+            self.tmux_command += ["-S", socket_path]
         self.sessions: dict[int, Session] = {}
         self.windows: dict[int, Window] = {}
         self.panes: dict[int, Pane] = {}
         self.refresh()
+
+    def run(
+        self,
+        tmux_args,
+        input=None,
+        capture_output=False,
+        timeout=None,
+        check=False,
+        **kwargs,
+    ):
+        """Run a tmux subcommand against this service's server."""
+        return subprocess.run(
+            [*self.tmux_command, *tmux_args],
+            input=input,
+            capture_output=capture_output,
+            timeout=timeout,
+            check=check,
+            **kwargs,
+        )
+
+    async def run_async(
+        self, tmux_args, capture_output=False, check=False, input=None
+    ):
+        """Async tmux runner using asyncio subprocesses — no threads."""
+        cmd = [*self.tmux_command, *tmux_args]
+        stdin = asyncio.subprocess.PIPE if input is not None else None
+        stdout = asyncio.subprocess.PIPE if capture_output else None
+        stderr = asyncio.subprocess.PIPE if capture_output else None
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdin=stdin, stdout=stdout, stderr=stderr
+        )
+        stdout_data, _ = await proc.communicate(input=input)
+        if check and proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd)
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=proc.returncode,
+            stdout=stdout_data.decode() if stdout_data else None,
+        )
 
     def get_session(self, session_name: str, refresh: bool = True) -> Optional[Session]:
         if refresh:
@@ -334,7 +359,7 @@ class Service:
             "#{session_id} #{session_name} #{window_id} #{window_name} #{pane_id} #{pane_index}",
         ]
         try:
-            result = tmux_run(cmd, capture_output=True, text=True, check=True)
+            result = self.run(cmd, capture_output=True, text=True, check=True)
         except subprocess.CalledProcessError:
             self.sessions.clear()
             self.windows.clear()
@@ -416,7 +441,7 @@ class Service:
         cmd.extend(["-s", session_name])
         if window_name:
             cmd.extend(["-n", window_name])
-        tmux_run(cmd)
+        self.run(cmd)
         self.refresh()
         for s in self.sessions.values():
             if s.name == session_name:
@@ -426,7 +451,7 @@ class Service:
     def _set_session_env(self, session_name: str, env: dict[str, str]) -> None:
         """Push key=value pairs into a tmux session's environment via setenv."""
         for name, value in env.items():
-            tmux_run(["setenv", "-t", f"={session_name}", name, value])
+            self.run(["setenv", "-t", f"={session_name}", name, value])
 
     def create_session(
         self,
