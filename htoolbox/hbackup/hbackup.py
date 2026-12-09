@@ -349,28 +349,21 @@ def nest_parents(entries: list[PathEntry]) -> list[int | None]:
     return parents
 
 
-def _cover(
-    i: int, parents: list[int | None], sel: set[int], runs: set[int]
-) -> int | None:
-    """The outermost entry whose backup includes entry <i>, or None.
-
-    <i> is inside its parent's backup when the parent is selected; the parent
-    is either backed up itself (if it can run here) or inside its own parent's.
-    """
+def owner_of(i: int, parents: list[int | None], active: set[int]) -> int | None:
+    """The closest entry in <active> whose backup contains entry <i>, or None."""
     p = parents[i]
-    if p is None or p not in sel:
-        return None
-    outer = _cover(p, parents, sel, runs)
-    if outer is not None:
-        return outer
-    return p if p in runs else None
+    while p is not None:
+        if p in active:
+            return p
+        p = parents[p]
+    return None
 
 
 @dataclass
 class Plan:
     ops: list[Op]  # what runs, entry by entry
-    # Per selected (entry, destination): ("run", Op), ("covered", entry index
-    # whose backup includes it), or ("skip", reason).
+    # Per (entry, destination) taken by the selection: ("run", Op), ("covered",
+    # index of the entry whose backup includes it), or ("skip", reason).
     at: dict[tuple[int, int], tuple[str, object]]
 
 
@@ -378,41 +371,42 @@ def resolve(
     entries: list[PathEntry],
     pairs: dict[tuple[int, int], Op],
     parents: list[int | None],
-    chosen_entries,
+    active_entries,
     chosen_dests,
 ) -> Plan:
     """Turn a selection into operations, minding paths nested in other paths.
 
-    A selected path inside another selected path is backed up as part of it,
-    where the outer one runs. A path that is not selected is left out of the
-    selected paths around it.
+    <active_entries> are the paths backed up on their own. A path inside one of
+    them is part of its backup (wherever that runs), unless it is active too:
+    then it has its own backup, left out of the one around it.
     """
-    sel = set(chosen_entries)
+    active = set(active_entries)
     variants: dict[tuple[int, tuple[str, ...]], PathEntry] = {}
     at: dict[tuple[int, int], tuple[str, object]] = {}
     found = []
+    owners = {i: owner_of(i, parents, active) for i in range(len(entries))}
     for j in chosen_dests:
-        runs = {i for i in sel if not pairs[i, j].skip}
-        for i in sorted(sel):
+        for i in range(len(entries)):
             base = pairs[i, j]
-            k = _cover(i, parents, sel, runs)
-            if k is not None:
-                at[i, j] = ("covered", k)
+            if i not in active:
+                k = owners[i]
+                if k is None:
+                    continue  # not taken
+                if pairs[k, j].skip:
+                    at[i, j] = ("skip", f"part of {entries[k].name}, skipped here")
+                else:
+                    at[i, j] = ("covered", k)
                 continue
             if base.skip:
                 at[i, j] = ("skip", base.skip)
                 continue
+            # Leave out the paths nested in this one that have their own backup
+            # (only the outermost: what is inside them goes with them).
             e = entries[i]
-            left_out = [
-                o.src
-                for x, o in enumerate(entries)
-                if x not in sel and _under(o.src, e.src)
-            ]
-            # Only the outermost: what is inside a left-out path is gone with it.
             extra = tuple(
-                src.relative_to(e.src).as_posix()
-                for src in left_out
-                if not any(_under(src, other) for other in left_out)
+                entries[x].src.relative_to(e.src).as_posix()
+                for x in sorted(active)
+                if owners[x] == i
             )
             if extra:
                 if (i, extra) not in variants:
@@ -428,7 +422,7 @@ def resolve(
 
 
 def _left_out(op: Op, original: PathEntry) -> list[str]:
-    """Nested paths that resolve() excluded from <op> because they are not selected."""
+    """Nested paths that resolve() left out of <op>: they have their own backup."""
     return [describe(p) for p in op.entry.excludes[len(original.excludes) :]]
 
 
@@ -470,7 +464,7 @@ def print_plan(
             if left:
                 console.print(
                     Text(
-                        f"      without (not selected): {'  '.join(left)}",
+                        f"      without (backed up on their own): {'  '.join(left)}",
                         style="yellow",
                     )
                 )
@@ -600,10 +594,18 @@ def interactive(
         inside = set(members)
         return [i for i in members if parents[i] not in inside]
 
-    def leaf_cells(r: TreeRow):
+    def leaf_cells(k: int, r: TreeRow):
         e = entries[r.entry]
+
+        def path_cell() -> Text:
+            cell = Text("  " * r.depth + r.label)
+            c = sources.choices[k]
+            if c.implied and c.split:
+                cell.append("  own backup", style="cyan")
+            return cell
+
         return lambda: [
-            "  " * r.depth + r.label,
+            path_cell(),
             e.compress or Text("mirror only", style="dim"),
             size_cell(r.entry),
             str(e.src),
@@ -638,11 +640,11 @@ def interactive(
             Choice(cells=group_cells(r), children=[row_of[i] for i in r.members])
             if r.members is not None
             else Choice(
-                cells=leaf_cells(r),
+                cells=leaf_cells(k, r),
                 selected=preselect_sources,
                 disabled=problems[r.entry],
             )
-            for r in tree
+            for k, r in enumerate(tree)
         ],
     )
     targets = Section(
@@ -659,21 +661,43 @@ def interactive(
     )
 
     def picked_entries() -> list[int]:
+        """Paths backed up on their own: selected, or split out of a parent."""
         return [tree[k].entry for k in sources.selected()]
+
+    def refresh() -> None:
+        """Mark the rows a selected parent includes: greyed, unless split out."""
+        memo: dict[int, int | None] = {}
+
+        def owner(i: int) -> int | None:
+            if i not in memo:
+                memo[i] = None
+                p = parents[i]
+                while p is not None and memo[i] is None:
+                    if is_active(p):
+                        memo[i] = p
+                    p = parents[p]
+            return memo[i]
+
+        def is_active(i: int) -> bool:
+            c = sources.choices[row_of[i]]
+            if c.disabled:
+                return False
+            return c.split if owner(i) is not None else c.selected
+
+        for i in range(len(entries)):
+            k = owner(i)
+            sources.choices[row_of[i]].implied = (
+                entries[k].name if k is not None else None
+            )
 
     def plan() -> Plan:
         return resolve(entries, pairs, parents, picked_entries(), targets.selected())
 
     def selected_size() -> str:
-        # Outermost selected paths, minus the paths left out of them.
-        sel = set(picked_entries())
-        add = [i for i in sel if parents[i] not in sel]
-        sub = [
-            x
-            for x in range(len(entries))
-            if x not in sel and parents[x] is not None and parents[x] in sel
-        ]
-        return total_cell(add, sub).plain.replace("—", "0 B")
+        # The outermost paths taken: everything nested is inside them.
+        active = set(picked_entries())
+        add = [i for i in active if owner_of(i, parents, active) is None]
+        return total_cell(add).plain.replace("—", "0 B")
 
     def pending() -> bool:
         return any(not m.done for m in [*probe.sources.values(), *probe.dests.values()])
@@ -711,7 +735,7 @@ def interactive(
         lines = [f"[x] {op_line(x, name)}"]
         left = _left_out(x, entries[i])
         if left:
-            lines.append(f"      without (not selected): {'  '.join(left)}")
+            lines.append(f"      without (backed up on their own): {'  '.join(left)}")
         if commands:
             lines += [
                 f"      {c}" if c.startswith("#") else f"      $ {c}"
@@ -739,6 +763,17 @@ def interactive(
             e = entries[i]
             fmt = e.compress or "none (mirror only)"
             lines = [f"{e.src}   format: {fmt}   size: {size_cell(i).plain}"]
+            c = sources.choices[row]
+            if c.implied and c.split:
+                lines.append(
+                    f"Backed up on its own, and left out of {c.implied}'s backup."
+                    " Double-press space to merge it back."
+                )
+            elif c.implied:
+                lines.append(
+                    f"Part of {c.implied}'s backup, which is selected."
+                    " Double-press space to back it up on its own."
+                )
             if e.excludes:
                 lines.append("exclude: " + "  ".join(describe(p) for p in e.excludes))
             lines.append("")
@@ -775,6 +810,7 @@ def interactive(
         console=console,
         # Redraw when a measurement arrives, and animate spinners meanwhile.
         live=lambda: (probe.version, spinner() if pending() else None),
+        refresh=refresh,
     )
     try:
         with selector as ui:
@@ -1206,9 +1242,9 @@ def main(argv=None) -> int:
     pairs = make_plan(entries, dests)
     # Without the selector, everything is selected: nested paths are then
     # backed up as part of the paths containing them.
-    full = resolve(
-        entries, pairs, nest_parents(entries), range(len(entries)), range(len(dests))
-    )
+    parents = nest_parents(entries)
+    top = [i for i in range(len(entries)) if parents[i] is None]
+    full = resolve(entries, pairs, parents, top, range(len(dests)))
     available = full.ops
     title = f"hbackup · {path}"
 

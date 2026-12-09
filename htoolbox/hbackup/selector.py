@@ -10,6 +10,7 @@ import re
 import select
 import sys
 import termios
+import time
 import tty
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,6 +32,16 @@ class Choice:
     # A group row: the indices of the rows it stands for. Its checkbox shows
     # their state ([x] all, [~] some, [ ] none) and toggles them together.
     children: list[int] | None = None
+    # Set (by the refresh hook) while another row's selection includes this
+    # one: the name of that row. Such a row is greyed out and not toggled, but
+    # a quick double press of space splits it out on its own (`split`).
+    implied: str | None = None
+    split: bool = False
+
+    @property
+    def on(self) -> bool:
+        """Whether this row is taken: selected, or included by another one."""
+        return bool(self.implied) or self.selected
 
 
 @dataclass
@@ -49,12 +60,23 @@ class Section:
             if c.children is None and not c.disabled
         ]
 
+    def free(self) -> list[int]:
+        """Rows that can be toggled now: enabled and not included by another."""
+        return [i for i in self.enabled() if not self.choices[i].implied]
+
     def kids(self, c: Choice) -> list[int]:
         return [k for k in c.children or [] if not self.choices[k].disabled]
 
     def selected(self) -> list[int]:
+        """Rows taken on their own: selected, or split out of the one including them."""
         return [
-            i for i, c in enumerate(self.choices) if c.children is None and c.selected
+            i
+            for i in self.enabled()
+            if (
+                self.choices[i].split
+                if self.choices[i].implied
+                else self.choices[i].selected
+            )
         ]
 
 
@@ -133,12 +155,18 @@ class Selector:
         status: Callable[[], tuple[str, str | None]],
         console: Console | None = None,
         live: Callable[[], object] | None = None,
+        refresh: Callable[[], None] | None = None,
     ):
         self.sections = sections
         self.title = title
         self.details = details
         self.status = status
         self.live = live or (lambda: None)
+        # Recomputes the rows' `implied` after every change of selection.
+        self.refresh = refresh or (lambda: None)
+        self._pressed: tuple[int, int, float] | None = (
+            None  # last space: section, row, time
+        )
         self.console = console or Console()
         self.sec = next((i for i, s in enumerate(sections) if s.choices), 0)
         self.message = ""
@@ -149,6 +177,7 @@ class Selector:
             for c in s.choices:
                 if c.disabled:
                     c.selected = False
+        self.refresh()
 
     # --- state ---------------------------------------------------------------
 
@@ -179,11 +208,34 @@ class Selector:
                 self.sec = j
                 return
 
+    DOUBLE_PRESS = 0.5  # seconds between the two presses of a double press
+
     def _handle(self, key: str, pages: list[int]) -> str | None:
+        result = self._handle_key(key, pages)
+        self.refresh()
+        return result
+
+    def _double_press(self) -> bool:
+        """Whether this space press follows one on the same row quickly enough."""
+        now = time.monotonic()
+        last = self._pressed
+        self._pressed = (self.sec, self.cur.focus, now)
+        if (
+            last
+            and last[:2] == (self.sec, self.cur.focus)
+            and now - last[2] <= self.DOUBLE_PRESS
+        ):
+            self._pressed = None
+            return True
+        return False
+
+    def _handle_key(self, key: str, pages: list[int]) -> str | None:
         s = self.cur
         page = max(1, pages[self.sec] - 1)
         last = len(s.choices) - 1
         self.message = ""
+        if key not in ("space", "x"):
+            self._pressed = None
         if key in ("up", "k"):
             self._step(-1)
         elif key in ("down", "j"):
@@ -203,9 +255,9 @@ class Selector:
         elif key in ("space", "x"):
             c = s.choices[s.focus]
             if c.children is not None:
-                kids = s.kids(c)
+                kids = [k for k in s.kids(c) if not s.choices[k].implied]
                 if not kids:
-                    self.message = "Nothing in this group can be selected."
+                    self.message = "Nothing in this group can be toggled."
                 else:
                     value = not all(s.choices[k].selected for k in kids)
                     for k in kids:
@@ -214,17 +266,32 @@ class Selector:
                     self.message = f"{what} {len(kids)} rows in the group."
             elif c.disabled:
                 self.message = f"Unavailable: {c.disabled}"
+            elif c.implied:
+                if self._double_press():
+                    c.split = not c.split
+                    self.message = (
+                        f"Split out of {c.implied}: on its own now."
+                        if c.split
+                        else f"Merged back into {c.implied}."
+                    )
+                else:
+                    self.message = (
+                        f"Split out of {c.implied}. Double-press space to merge it back."
+                        if c.split
+                        else f"Included in {c.implied}. Double-press space to split it out on its own."
+                    )
             else:
                 c.selected = not c.selected
         elif key == "a":
-            idx = s.enabled()
-            value = not all(s.choices[i].selected for i in idx)
-            for i in idx:
+            free = s.free()
+            value = not all(s.choices[i].selected for i in free)
+            # Every row, included ones too, so none comes back selected later.
+            for i in s.enabled():
                 s.choices[i].selected = value
             what = "Selected" if value else "Deselected"
-            self.message = f"{what} all {len(idx)} {s.title.lower()}."
+            self.message = f"{what} all {s.title.lower()}."
         elif key == "i":
-            for i in s.enabled():
+            for i in s.free():
                 s.choices[i].selected = not s.choices[i].selected
             self.message = f"Inverted the {s.title.lower()}."
         elif key == "enter":
@@ -250,6 +317,7 @@ class Selector:
             ("↑↓", "move"),
             ("tab", "other list"),
             ("space", "toggle"),
+            ("space×2", "split out"),
             ("a", "all/none"),
             ("i", "invert"),
             ("enter", "run"),
@@ -311,7 +379,7 @@ class Selector:
         for i in shown:
             c = s.choices[i]
             kids = s.kids(c)
-            n_kids = sum(s.choices[k].selected for k in kids)
+            n_kids = sum(s.choices[k].on for k in kids)
             if c.children is not None and not kids:
                 box = Text("[-]", style="dim")
             elif c.children is not None:
@@ -323,12 +391,16 @@ class Selector:
                     box = Text("[ ]")
             elif c.disabled:
                 box = Text("[-]", style="dim")
+            elif c.implied and c.split:
+                box = Text("[s]", style="bold cyan")  # split out on its own
+            elif c.implied:
+                box = Text("[x]", style="dim")  # taken as part of another row
             elif c.selected:
                 box = Text("[x]", style="bold green")
             else:
                 box = Text("[ ]")
             focused = active and i == s.focus
-            style = "dim" if c.disabled else ""
+            style = "dim" if c.disabled or (c.implied and not c.split) else ""
             if c.children is not None:
                 style = "bold" if kids else "bold dim"
             if focused:

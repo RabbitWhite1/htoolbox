@@ -68,6 +68,7 @@ arrives:
 | `Tab`/`Shift-Tab`, `←`/`→`, `h`/`l` | Jump to the other list |
 | `PgUp`/`PgDn`, `Home`/`End`, `g`/`G` | Move within the list |
 | `space` / `x` | Toggle the focused row; on a prefix row, all paths under it |
+| `space` `space` (quickly) | On a greyed row (inside a selected path): back it up on its own, or merge it back |
 | `a` | Select the whole list; press again to deselect it |
 | `i` | Invert the list's selection |
 | `enter` | Run the selected pairs |
@@ -80,23 +81,38 @@ ones. For a destination, it shows what each source would become there.
 ### Nested paths
 
 A configured path can be inside another one, e.g. `A` and `A/b`. In the tree,
-`A` is then a row of its own, with `b` indented under it. Nesting is
-decided by source directory, and resolved separately for each destination:
+`A` is then a row of its own, with `b` indented under it. Nesting is decided
+by source directory: a path brought back after an exclusion (e.g.
+`/A/tmp/keep` after `!/A/tmp`) is not inside `A`'s backup, so it stands alone.
 
-| Selected | Result |
+**Selecting a path means all of it.** While `A` is selected, the rows nested
+in it are greyed out as a dim `[x]`: they are part of `A`'s backup (one
+`A.tar.zst`, or one mirror of `A`) and cannot be toggled. Deselect `A` to pick
+`A/b` alone; the nested rows come back with the state they had.
+
+**A quick double press of space on a greyed row splits it out**: it is marked
+`[s] … own backup`, gets its own backup (`A/b.tar.zst`), and `A`'s backup
+leaves it out. Another double press merges it back. A single press only shows
+a hint, so this does not happen by accident.
+
+| Rows | Result for a pack destination |
 | --- | --- |
-| `A` only | `A` is backed up without `A/b`. |
-| `A` and `A/b` | `A` is backed up whole; `A/b` is part of it and does not run on its own. |
-| `A/b` only | `A/b` is backed up on its own. |
+| `A` selected | `A.tar.zst`, with `A/b` inside |
+| `A` selected, `A/b` split out | `A.tar.zst` without `A/b`, and `A/b.tar.zst` |
+| `A` not selected, `A/b` selected | `A/b.tar.zst` alone |
 
-These rules also apply deeper down. If `A` and `A/b/c` are selected but `A/b` is
-not, `A` is backed up without `A/b`, and `A/b/c` on its own. If `A` cannot run
-at a destination (for example, it has no format and the destination packs),
-the paths inside it run there on their own. Without the selector (`-y`,
-`--no-tui`, `-n`), everything is selected, so only the outermost paths run
-wherever they can. The details pane, and the `-n` plan, show which paths are
-`included` in another or backed up `without` some nested paths. The selected
-size in the header counts nested paths once and leaves out the ones excluded.
+This works at every level: a path nested in a split-out one is part of that
+one's backup, and can be split out of it in turn. A path that is part of
+another one's backup follows it at each destination: where `A` is skipped
+(for example, it has no format and the destination packs), so is what it
+includes. For a mirror destination, splitting out changes nothing on disk:
+`A` without `A/b` plus `A/b` on its own is the same tree.
+
+Without the selector (`-y`, `--no-tui`, `-n`), every path is selected and none
+is split out, so only the outermost paths run. The details pane, and the `-n`
+plan, show which paths are `included` in another, and which are backed up
+`without` some nested paths that have their own backup. The selected size in
+the header counts nested paths once.
 
 ### Running
 
