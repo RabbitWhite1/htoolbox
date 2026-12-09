@@ -164,7 +164,7 @@ Fields:
   If set, each command is wrapped and executed remotely:
 
   ```text
-  ssh -n <ssh_server> 'bash -ic <command>'
+  ssh -n -tt <ssh_server> 'bash -ic <command>'
   ```
 
 - `use_sentinel` (boolean, optional, default `true`)
@@ -194,7 +194,7 @@ Fields:
 
 3. Run commands.
   1. Command run: batches in order; target panes from `pane_indices`; send via tmux `send-keys`.
-  2. SSH mode (when `ssh_server` set): wrap each command with `ssh -n <ssh_server> 'bash -ic "<command>"'` (see [Work with SSH](#work-with-ssh)).
+  2. SSH mode (when `ssh_server` set): wrap each command with `ssh -n -tt <ssh_server> 'bash -ic "<command>"'` (see [Work with SSH](#work-with-ssh)).
   3. Sync mode: `use_sentinel: true` wait; `use_sentinel: false` no wait, continue.
 
 4. Set final focus.
@@ -248,10 +248,16 @@ tmuxer -c .tmuxer.placeholder.yaml -P somedir=/usr
 
 When specifying `ssh_server` in the item of the list of commands for a window, the command will be automatically wrapped like
 ```
-ssh -n <ssh_server> 'bash -ic "<command>"'
+ssh -n -tt <ssh_server> 'bash -ic "<command>"'
 ```
 
 You don't need to worry about quotes, because `shlex.quote` handles the nested quotes.
+
+`-tt` always gives the remote command a terminal, although `-n` connects ssh's
+input to `/dev/null`, so remote output keeps its colors and live progress, and
+Ctrl-C in the pane ends the remote command too. This does not depend on
+`RequestTTY` in your ssh config; `RequestTTY yes` there is enough for
+interactive use and keeps terminals away from rsync, git and scripts.
 
 
 ## Full Example

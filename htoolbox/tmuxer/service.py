@@ -595,7 +595,12 @@ class Service:
                 command_text = str(cmd)
                 if ssh_server is not None:
                     remote_command = f"bash -ic {shlex.quote(command_text)}"
-                    command_text = f"ssh -n {ssh_server} {shlex.quote(remote_command)}"
+                    # -tt: always a remote terminal, though -n makes stdin
+                    # /dev/null; colors, live output, and Ctrl-C ending the
+                    # remote command must not depend on ssh_config RequestTTY.
+                    command_text = (
+                        f"ssh -n -tt {ssh_server} {shlex.quote(remote_command)}"
+                    )
                 is_last_cmd = is_last_batch and (i == len(pane_commands) - 1)
                 cmd_sentinel = cmd.use_sentinel if isinstance(cmd, Command) else None
                 if cmd_sentinel is not None:
