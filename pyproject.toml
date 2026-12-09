@@ -23,6 +23,7 @@ tmuxer = "htoolbox.tmuxer.tmuxer:main"
 vd = "htoolbox.downloader.vd:main"
 ballast = "htoolbox.ballast.ballast:main"
 hgnomectl = "htoolbox.hgnomectl.hgnomectl:main"
+hbackup = "htoolbox.hbackup.hbackup:main"
 hpower = "hpower:main"
 
 [build-system]
@@ -36,6 +37,9 @@ script-files = [
     "htoolbox/hscan",
     "htoolbox/singularity/smagic",
 ]
+
+[tool.setuptools.package-data]
+"htoolbox.hbackup" = ["example.yaml"]
 
 [tool.setuptools.packages.find]
 where = ["."]

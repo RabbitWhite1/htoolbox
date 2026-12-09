@@ -14,6 +14,7 @@ Regular Python console scripts (declared in `pyproject.toml` `[project.scripts]`
 - `vd` → `htoolbox.downloader.vd:main` — batched video downloader.
 - `ballast` → `htoolbox.ballast.ballast:main` — adaptive CPU and memory load generator.
 - `hgnomectl` → `htoolbox.hgnomectl.hgnomectl:main` — controls GNOME Wayland screen power through Mutter's session D-Bus API.
+- `hbackup` → `htoolbox.hbackup.hbackup:main` — backs up YAML-configured paths as rsync mirrors or archives, with an interactive source/destination selector (`selector.py`), background size probing (`sizes.py`), run reporting for the terminal or the live progress panel (`progress.py`), config parsing (`config.py`) and gitignore-style `paths` matching, translated to rsync filters and `find` regexes (`patterns.py`).
 - `hpower` → `hpower:main` — read-only Linux CPU/GPU power and battery-flow monitor with English Rich tables; implementation is the root-level `hpower.py` module.
 
 Three are shell scripts shipped via `[tool.setuptools] script-files` (installed onto PATH as-is, not importable):

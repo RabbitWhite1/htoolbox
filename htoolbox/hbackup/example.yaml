@@ -1,0 +1,83 @@
+# Copyright (c) 2025 Zhanghan Wang
+# SPDX-License-Identifier: MIT
+#
+# Example hbackup configuration; `hbackup --init` copies it to ./hbackup.yaml.
+# hbackup reads, in order: -c FILE, $HBACKUP_CONFIG, ./hbackup.yaml,
+# ~/.config/hbackup/config.yaml. Relative paths in this file are resolved
+# against the directory that holds it.
+
+# The directory `paths` are relative to, like a .gitignore's own directory
+# (default: this file's directory). Everything backed up lies under it, and keeps
+# its location relative to it at every destination (<dest>/<path>).
+source_root: .
+
+# Run rsync/tar/find/zip under sudo: needed to read files of other users and to
+# keep owners, ACLs and privileged xattrs. You are asked for the password once.
+sudo: false
+
+# Default archive format for `paths` entries that name none (default tar.zst):
+# tar.zst, tar, tar.gz, tar.xz, zip, or none (mirror only, skipped when packing).
+# tar keeps all metadata; zstd compresses well and fast.
+compress: tar.zst
+
+# zstd match window for tar.zst, 2**N bytes: 27 (128 MiB, default) is the
+# largest that opens with a plain `tar xf` anywhere. 31 (2 GiB) gives smaller
+# archives but is much slower and needs `tar -I 'zstd -d --long=31' -xf file`.
+# 0 uses zstd's own (2 MiB): fastest, largest.
+zstd_long: 27
+
+# Where archives are built before delivery (default: <source_root>/.hbackup-tmp).
+# Keep it on a disk with room, and outside every backed-up and synced directory.
+staging: .hbackup-tmp
+
+# rsync on remote destinations: "sudo rsync" applies other owners and
+# privileged xattrs there, "rsync --fake-super" records them without root.
+# $HBACKUP_REMOTE_RSYNC overrides this.
+remote_rsync: rsync
+
+# Extra rsync options for mirrors.
+rsync_args: []
+
+# Named destinations: `hbackup <name>`; plain `hbackup` uses all of them.
+# A value is a local directory or an scp-style remote one ([user@]host:/dir).
+#   mode: mirror  exact copy kept with rsync --delete (default)
+#   mode: pack    one archive per path (paths with `compress: none` are skipped)
+destinations:
+  disk: /mnt/backup
+  cloud:
+    path: ~/OneDrive/Backup
+    mode: pack
+  nas:
+    path: nas:/srv/backup
+    delete: false # keep files deleted from the source
+
+# What to back up, read exactly like a .gitignore but including: a line adds the
+# directories it matches, "!pattern" excludes, and the last matching line wins,
+# so exclusions go after the lines they apply to. As in gitignore, a "/" at the
+# start or in the middle anchors a pattern to source_root, and a pattern
+# without one matches at any depth ("!.venv"; a slash-less include walks the
+# whole tree). A trailing "/" matches directories only; * ? [...] match within
+# a name and ** across directories. Without per-path settings, a text block
+# needs no quotes:
+#   paths: |
+#     /projects/website
+#     !.venv
+paths:
+  - /projects/website # tar.zst, the default
+  - /projects/tool
+  - /experiments/run-* # every matching directory, one archive each
+  - path: /media
+    compress: none # mirror only: already compressed, not worth packing
+  - path: /documents
+    compress: zip # opens anywhere, keeps less metadata than tar
+  - path: /old/photos-2019
+    dest: archive/photos # location at the destination
+    compress: tar
+  # Exclusions, after the lines they apply to ("!" lines are quoted in a list).
+  - "!/experiments/run-tmp" # covers a whole matched directory: dropped
+  - "!/projects/tool/scratch"
+  - "!/projects/tool/build/"
+  - "!.venv"
+  - "!node_modules/"
+  - "!__pycache__/"
+  - "!*.egg-info"

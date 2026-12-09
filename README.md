@@ -61,6 +61,16 @@ Controls GNOME Wayland screen power, including over SSH, without changing power 
 
 - Component README: [htoolbox/hgnomectl/README.md](htoolbox/hgnomectl/README.md)
 
+### hbackup
+
+Backs up directories listed in a YAML config to local or remote destinations,
+either as rsync mirrors or as deterministic archives (tar, tar.gz, tar.zst,
+tar.xz, zip) that are only rewritten when they change. It supports global and
+per-path excludes, and an interactive selector for choosing which operations
+to run.
+
+- Component README: [htoolbox/hbackup/README.md](htoolbox/hbackup/README.md)
+
 ### hpower
 
 Read-only Linux component power monitor with English Rich tables. The installed
