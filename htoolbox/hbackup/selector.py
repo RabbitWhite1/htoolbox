@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Self
 
+from rich.cells import cell_len
 from rich.console import Console, Group
 from rich.panel import Panel
 from rich.rule import Rule
@@ -37,11 +38,14 @@ class Choice:
     # a quick double press of space splits it out on its own (`split`).
     implied: str | None = None
     split: bool = False
+    # Also only while implied: left out of the including row, and not taken on
+    # its own either (toggled with "e").
+    excluded: bool = False
 
     @property
     def on(self) -> bool:
         """Whether this row is taken: selected, or included by another one."""
-        return bool(self.implied) or self.selected
+        return (bool(self.implied) and not self.excluded) or self.selected
 
 
 @dataclass
@@ -164,13 +168,16 @@ class Selector:
         self.live = live or (lambda: None)
         # Recomputes the rows' `implied` after every change of selection.
         self.refresh = refresh or (lambda: None)
-        self._pressed: tuple[int, int, float] | None = (
-            None  # last space: section, row, time
-        )
         self.console = console or Console()
         self.sec = next((i for i, s in enumerate(sections) if s.choices), 0)
         self.message = ""
         self.frozen = False  # following: no cursor, no edits
+        # Focus can also be in the details pane, below the lists, to scroll it.
+        self.in_details = False
+        self.detail_top = 0  # first line shown
+        self._detail_of: tuple[int, int] | None = None  # the row it describes
+        self._detail_max = 0  # largest useful detail_top
+        self._detail_shown = 1  # lines in view (a page)
         self.panel: Callable[[int], tuple[object, int]] | None = None
         self.done: Callable[[], bool] = lambda: False
         for s in sections:
@@ -198,6 +205,50 @@ class Selector:
                 self.sec = j
                 self.cur.focus = 0 if delta > 0 else len(self.cur.choices) - 1
                 return
+        if delta > 0 and not self.frozen:
+            self.in_details = True  # down past the last row: into the details
+
+    def _edge(self, last: bool) -> bool:
+        """Whether the cursor is in the last (or first) non-empty section."""
+        filled = [j for j, x in enumerate(self.sections) if x.choices]
+        return bool(filled) and self.sec == (filled[-1] if last else filled[0])
+
+    def _details_key(self, key: str) -> str | None:
+        """Keys while the details pane has focus: scroll it, or leave it."""
+        page = max(1, self._detail_shown - 1)  # one line of overlap
+        if key in ("up", "k"):
+            if self.detail_top > 0:
+                self.detail_top -= 1
+            else:
+                self.in_details = False  # up at the top: back to the lists
+        elif key in ("down", "j"):
+            self.detail_top = min(self._detail_max, self.detail_top + 1)
+        elif key == "pgup":
+            self.detail_top = max(0, self.detail_top - page)
+        elif key == "pgdn":
+            self.detail_top = min(self._detail_max, self.detail_top + page)
+        elif key in ("home", "g"):
+            self.detail_top = 0
+        elif key in ("end", "G"):
+            self.detail_top = self._detail_max
+        elif key in ("tab", "right", "l"):
+            self.in_details = False
+            self.sec = next((j for j, x in enumerate(self.sections) if x.choices), 0)
+        elif key in ("backtab", "left", "h"):
+            self.in_details = False
+        elif key == "enter":
+            _, problem = self.status()
+            if problem is None:
+                return "accept"
+            self.message = f"{problem} (q to quit)"
+        elif key in ("q", "esc", "ctrl-c"):
+            return "cancel"
+        else:
+            self.message = (
+                "In the details: ↑↓ PgUp PgDn Home End scroll; tab, or ↑ at the top,"
+                " goes back to the lists."
+            )
+        return None
 
     def _switch(self, delta: int) -> None:
         """Jump to the next or previous non-empty section, wrapping around."""
@@ -208,42 +259,32 @@ class Selector:
                 self.sec = j
                 return
 
-    DOUBLE_PRESS = 0.5  # seconds between the two presses of a double press
-
     def _handle(self, key: str, pages: list[int]) -> str | None:
         result = self._handle_key(key, pages)
         self.refresh()
         return result
-
-    def _double_press(self) -> bool:
-        """Whether this space press follows one on the same row quickly enough."""
-        now = time.monotonic()
-        last = self._pressed
-        self._pressed = (self.sec, self.cur.focus, now)
-        if (
-            last
-            and last[:2] == (self.sec, self.cur.focus)
-            and now - last[2] <= self.DOUBLE_PRESS
-        ):
-            self._pressed = None
-            return True
-        return False
 
     def _handle_key(self, key: str, pages: list[int]) -> str | None:
         s = self.cur
         page = max(1, pages[self.sec] - 1)
         last = len(s.choices) - 1
         self.message = ""
-        if key not in ("space", "x"):
-            self._pressed = None
+        if self.in_details:
+            return self._details_key(key)
         if key in ("up", "k"):
             self._step(-1)
         elif key in ("down", "j"):
             self._step(1)
         elif key in ("tab", "right", "l"):
-            self._switch(1)
+            if self._edge(last=True):
+                self.in_details = True  # lists, then the details, then around
+            else:
+                self._switch(1)
         elif key in ("backtab", "left", "h"):
-            self._switch(-1)
+            if self._edge(last=False):
+                self.in_details = True
+            else:
+                self._switch(-1)
         elif key == "pgup":
             s.focus = max(0, s.focus - page)
         elif key == "pgdn":
@@ -267,21 +308,51 @@ class Selector:
             elif c.disabled:
                 self.message = f"Unavailable: {c.disabled}"
             elif c.implied:
-                if self._double_press():
-                    c.split = not c.split
+                if c.excluded:
                     self.message = (
-                        f"Split out of {c.implied}: on its own now."
-                        if c.split
-                        else f"Merged back into {c.implied}."
+                        f"Excluded from {c.implied}. Press e to include it again."
+                    )
+                elif c.split:
+                    self.message = (
+                        f"Split out of {c.implied}. Press s to merge it back."
                     )
                 else:
                     self.message = (
-                        f"Split out of {c.implied}. Double-press space to merge it back."
-                        if c.split
-                        else f"Included in {c.implied}. Double-press space to split it out on its own."
+                        f"Included in {c.implied}. Press s to split it out on its"
+                        " own, or e to exclude it."
                     )
             else:
                 c.selected = not c.selected
+        elif key == "s":
+            c = s.choices[s.focus]
+            if c.children is None and c.implied and not c.disabled:
+                c.split = not c.split
+                c.excluded = False
+                self.message = (
+                    f"Split out of {c.implied}: on its own now."
+                    if c.split
+                    else f"Merged back into {c.implied}."
+                )
+            else:
+                self.message = (
+                    "Only a row inside a selected one can be split out;"
+                    " select this one with space instead."
+                )
+        elif key == "e":
+            c = s.choices[s.focus]
+            if c.children is None and c.implied and not c.disabled:
+                c.excluded = not c.excluded
+                c.split = False
+                self.message = (
+                    f"Excluded from {c.implied}: not backed up."
+                    if c.excluded
+                    else f"Included in {c.implied} again."
+                )
+            else:
+                self.message = (
+                    "Only a row inside a selected one can be excluded;"
+                    " deselect this one instead."
+                )
         elif key == "a":
             free = s.free()
             value = not all(s.choices[i].selected for i in free)
@@ -313,11 +384,24 @@ class Selector:
                 text.append(f" {key} ", style="bold reverse")
                 text.append(f" {what}  ", style="dim")
             return text
+        if self.in_details:
+            parts = [
+                ("↑↓ PgUp PgDn", "scroll details"),
+                ("tab", "back to lists"),
+                ("enter", "run"),
+                ("q", "quit"),
+            ]
+            text = Text()
+            for key, what in parts:
+                text.append(f" {key} ", style="bold reverse")
+                text.append(f" {what}  ", style="dim")
+            return text
         parts = [
             ("↑↓", "move"),
             ("tab", "other list"),
             ("space", "toggle"),
-            ("space×2", "split out"),
+            ("s", "split out"),
+            ("e", "exclude"),
             ("a", "all/none"),
             ("i", "invert"),
             ("enter", "run"),
@@ -343,7 +427,7 @@ class Selector:
 
     def _table(self, si: int, rows: int) -> tuple[Rule, Table]:
         s = self.sections[si]
-        active = si == self.sec and not self.frozen
+        active = si == self.sec and not self.frozen and not self.in_details
         if s.focus < s.top:
             s.top = s.focus
         elif s.focus >= s.top + rows:
@@ -372,10 +456,14 @@ class Selector:
             show_edge=False,
             header_style="bold dim",
         )
-        table.add_column("", width=1, no_wrap=True)
-        table.add_column("", width=3, no_wrap=True)
-        for h in s.headers:
-            table.add_column(h, no_wrap=True, overflow="ellipsis")
+        table.add_column("", width=1, min_width=1, no_wrap=True)
+        table.add_column("", width=3, min_width=3, no_wrap=True)
+        for n, h in enumerate(s.headers):
+            # When the table is too wide, the last column (a long path) gives way.
+            last = n == len(s.headers) - 1
+            table.add_column(
+                h, no_wrap=True, overflow="ellipsis", ratio=1 if last else None
+            )
         for i in shown:
             c = s.choices[i]
             kids = s.kids(c)
@@ -391,6 +479,8 @@ class Selector:
                     box = Text("[ ]")
             elif c.disabled:
                 box = Text("[-]", style="dim")
+            elif c.implied and c.excluded:
+                box = Text("[e]", style="bold red")  # left out of the including row
             elif c.implied and c.split:
                 box = Text("[s]", style="bold cyan")  # split out on its own
             elif c.implied:
@@ -413,6 +503,43 @@ class Selector:
             )
         return rule, table
 
+    @staticmethod
+    def _fit(
+        lines: list[str], width: int, room: int, top: int = 0
+    ) -> tuple[Text, int, int, int, int]:
+        """<lines> wrapped in <width> columns, shown from line <top> in <room> rows.
+
+        Returns (text, rows used, top actually used, largest useful top, lines
+        shown). When lines remain below, the last row says how many.
+        """
+        width, room = max(10, width), max(1, room)
+        heights = [max(1, -(-cell_len(line) // width)) for line in lines]
+        # The largest top from which everything left fits without a notice.
+        max_top = len(lines) - 1
+        while max_top > 0 and sum(heights[max_top - 1 :]) <= room:
+            max_top -= 1
+        if sum(heights) <= room:
+            max_top = 0
+        top = max(0, min(top, max_top))
+        if sum(heights[top:]) <= room:
+            return (
+                Text("\n".join(lines[top:]), style="cyan"),
+                sum(heights[top:]),
+                top,
+                max_top,
+                len(lines) - top,
+            )
+        shown, used = [], 0
+        for line, h in zip(lines[top:], heights[top:]):
+            if used + h > room - 1:
+                break
+            shown.append(line)
+            used += h
+        text = Text("\n".join(shown), style="cyan")
+        more = len(lines) - top - len(shown)
+        text.append(f"\n… {more} more line(s)", style="yellow")
+        return text, used + 1, top, max_top, len(shown)
+
     def _render(self, width: int, height: int):
         summary, problem = self.status()
         header = Text()
@@ -420,21 +547,40 @@ class Selector:
         header.append(f"   {summary}", style="bold yellow" if problem else "bold green")
 
         s = self.cur
+        # header, help, message, and a rule + column header per section
+        chrome = 3 + 2 * len(self.sections)
         if self.frozen and self.panel:
             details, detail_h = self.panel(max(5, height * 3 // 5))
         else:
             lines = self.details(self.sec, s.focus) if s.choices else []
-            detail_h = max(4, min(len(lines) + 2, height // 3, 14))
-            details = Panel(
-                Text("\n".join(lines) or "(no details)", style="cyan"),
-                title="details",
-                title_align="left",
-                border_style="dim",
-                height=detail_h,
+            # The pane takes the room the lists do not need, and at least a
+            # third of the screen when they do (they scroll).
+            spare = height - chrome - sum(len(x.choices) for x in self.sections)
+            room = max(4, max(spare, height // 3))
+            lines = lines or ["(no details)"]
+            if self._detail_of != (self.sec, s.focus):  # another row: from the top
+                self._detail_of, self.detail_top = (self.sec, s.focus), 0
+            body, used, self.detail_top, self._detail_max, shown = self._fit(
+                lines, width - 4, room - 2, self.detail_top
             )
+            self._detail_shown = shown
+            title = Text("details", style="bold" if self.in_details else "")
+            if self._detail_max:
+                first = self.detail_top + 1
+                title.append(f" · lines {first}–{first + shown - 1} of {len(lines)}")
+                used = room - 2  # a steady size while scrolling
+            if self.in_details:
+                title.append(" · ↑↓ PgUp PgDn to scroll", style="dim")
+            details = Panel(
+                body,
+                title=title,
+                title_align="left",
+                border_style="magenta" if self.in_details else "dim",
+                height=used + 2,
+            )
+            detail_h = used + 2
 
-        # header, help, message, details, and a rule + column header per section
-        fixed = 3 + detail_h + 2 * len(self.sections)
+        fixed = chrome + detail_h
         avail = max(len(self.sections), height - fixed)
         rows = self._share([len(x.choices) for x in self.sections], avail)
         parts = [header, self._help()]
@@ -455,6 +601,13 @@ class Selector:
         self._keys = _KeyReader(self._fd)
         self._screen = self.console.screen(hide_cursor=True)
         self._screen.__enter__()
+        # Alternate scroll mode: on the full screen, the mouse wheel arrives as
+        # up/down keys, so it scrolls whatever has focus, while the terminal
+        # keeps its own mouse selection (full mouse reporting would take that
+        # over). Many terminals do this already; it is left on afterwards,
+        # since turning it off could disable a terminal's default.
+        self.console.file.write("\x1b[?1007h")
+        self.console.file.flush()
         return self
 
     def __exit__(self, *exc) -> None:
@@ -486,6 +639,8 @@ class Selector:
             if result == "cancel":
                 return None
 
+    FOLLOW_REDRAW = 1.0  # seconds between redraws of the progress panel
+
     def follow(
         self,
         panel: Callable[[int], tuple[object, int]],
@@ -497,10 +652,22 @@ class Selector:
         q, Esc or Ctrl-C twice calls <abort>().
         """
         self.frozen, self.panel, self.done = True, panel, done
+        self.in_details = False
         self.message = ""
         armed = False
+        key, size, finished, drawn = None, None, None, 0.0
         while True:
-            self._draw()
+            # Redraw on a key, a resize, the end of the run, or once a second
+            # while it runs: every redraw clears a mouse selection in the terminal.
+            now, is_done = time.monotonic(), done()
+            if (
+                key is not None
+                or size != self.console.size
+                or is_done != finished
+                or (not is_done and now - drawn >= self.FOLLOW_REDRAW)
+            ):
+                size, finished, drawn = self.console.size, is_done, now
+                self._draw()
             key = self._keys.read(0.1)
             if key is None:
                 continue

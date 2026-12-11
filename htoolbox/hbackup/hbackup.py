@@ -55,7 +55,7 @@ from .patterns import describe, find_prune, literal, to_rsync
 from .progress import LiveReporter, Reporter
 from .progress import render as render_progress
 from .selector import Choice, Section, Selector
-from .sizes import SizeProbe, human, spinner
+from .sizes import SizeProbe, human
 
 # Everything rsync can carry on Linux: permissions, owner/group (numeric),
 # mtime (compared at nanosecond precision) and atime, ACLs, all xattr
@@ -349,12 +349,19 @@ def nest_parents(entries: list[PathEntry]) -> list[int | None]:
     return parents
 
 
-def owner_of(i: int, parents: list[int | None], active: set[int]) -> int | None:
-    """The closest entry in <active> whose backup contains entry <i>, or None."""
+def owner_of(
+    i: int, parents: list[int | None], active: set[int], excluded=frozenset()
+) -> int | None:
+    """The closest entry in <active> whose backup contains entry <i>, or None.
+
+    An <excluded> entry on the way is left out of that backup, with all it holds.
+    """
     p = parents[i]
     while p is not None:
         if p in active:
             return p
+        if p in excluded:
+            return None
         p = parents[p]
     return None
 
@@ -373,18 +380,21 @@ def resolve(
     parents: list[int | None],
     active_entries,
     chosen_dests,
+    excluded_entries=(),
 ) -> Plan:
     """Turn a selection into operations, minding paths nested in other paths.
 
     <active_entries> are the paths backed up on their own. A path inside one of
     them is part of its backup (wherever that runs), unless it is active too:
-    then it has its own backup, left out of the one around it.
+    then it has its own backup, left out of the one around it. An entry in
+    <excluded_entries> is left out of the backup around it, and not backed up.
     """
     active = set(active_entries)
+    excluded = set(excluded_entries)
     variants: dict[tuple[int, tuple[str, ...]], PathEntry] = {}
     at: dict[tuple[int, int], tuple[str, object]] = {}
     found = []
-    owners = {i: owner_of(i, parents, active) for i in range(len(entries))}
+    owners = {i: owner_of(i, parents, active, excluded) for i in range(len(entries))}
     for j in chosen_dests:
         for i in range(len(entries)):
             base = pairs[i, j]
@@ -392,6 +402,9 @@ def resolve(
                 k = owners[i]
                 if k is None:
                     continue  # not taken
+                if i in excluded:
+                    at[i, j] = ("skip", f"excluded from {entries[k].name}")
+                    continue
                 if pairs[k, j].skip:
                     at[i, j] = ("skip", f"part of {entries[k].name}, skipped here")
                 else:
@@ -401,11 +414,11 @@ def resolve(
                 at[i, j] = ("skip", base.skip)
                 continue
             # Leave out the paths nested in this one that have their own backup
-            # (only the outermost: what is inside them goes with them).
+            # or are excluded (only the outermost: what is inside goes with them).
             e = entries[i]
             extra = tuple(
                 entries[x].src.relative_to(e.src).as_posix()
-                for x in sorted(active)
+                for x in sorted(active | excluded)
                 if owners[x] == i
             )
             if extra:
@@ -422,7 +435,7 @@ def resolve(
 
 
 def _left_out(op: Op, original: PathEntry) -> list[str]:
-    """Nested paths that resolve() left out of <op>: they have their own backup."""
+    """Nested paths resolve() left out of <op>: own backup, or excluded."""
     return [describe(p) for p in op.entry.excludes[len(original.excludes) :]]
 
 
@@ -464,7 +477,7 @@ def print_plan(
             if left:
                 console.print(
                     Text(
-                        f"      without (backed up on their own): {'  '.join(left)}",
+                        f"      without: {'  '.join(left)}",
                         style="yellow",
                     )
                 )
@@ -558,7 +571,7 @@ def interactive(
         if m is None:
             return Text("—", style="dim")
         if not m.done:
-            return Text(spinner(), style="yellow")
+            return Text("…", style="yellow")  # measuring; static, see live
         if m.error:
             return Text(m.error, style="dim" if m.error == "stopped" else "red")
         return Text(("≥ " if m.partial else "") + human(m.value))
@@ -568,7 +581,7 @@ def interactive(
         if m is None:
             return Text("—", style="dim")
         if not m.done:
-            return Text(spinner(), style="yellow")
+            return Text("…", style="yellow")  # measuring; static, see live
         if m.error:
             return Text(m.error, style="red")
         used = 1 - m.value / m.total if m.total else 0
@@ -585,7 +598,7 @@ def interactive(
         value -= sum(m.value or 0 for m in minus if m.done)
         total = human(max(0, value))
         if any(not m.done for m in [*plus, *minus]):
-            return Text(f"{spinner()} ~{total}", style="yellow")
+            return Text(f"~{total} …", style="yellow")
         partial = any(m.partial or m.error for m in [*plus, *minus])
         return Text(("≥ " if partial else "") + total)
 
@@ -598,8 +611,10 @@ def interactive(
         e = entries[r.entry]
 
         def path_cell() -> Text:
-            cell = Text("  " * r.depth + r.label)
             c = sources.choices[k]
+            excluded = bool(c.implied and c.excluded)
+            cell = Text("  " * r.depth)
+            cell.append(r.label, style="strike dim" if excluded else "")
             if c.implied and c.split:
                 cell.append("  own backup", style="cyan")
             return cell
@@ -664,6 +679,17 @@ def interactive(
         """Paths backed up on their own: selected, or split out of a parent."""
         return [tree[k].entry for k in sources.selected()]
 
+    def picked_excluded() -> list[int]:
+        """Paths excluded from the selected path that includes them."""
+        return [
+            r.entry
+            for k, r in enumerate(tree)
+            if r.entry is not None
+            and sources.choices[k].implied
+            and sources.choices[k].excluded
+            and not sources.choices[k].disabled
+        ]
+
     def refresh() -> None:
         """Mark the rows a selected parent includes: greyed, unless split out."""
         memo: dict[int, int | None] = {}
@@ -675,8 +701,14 @@ def interactive(
                 while p is not None and memo[i] is None:
                     if is_active(p):
                         memo[i] = p
+                    elif is_excluded(p):
+                        break  # left out, with everything in it
                     p = parents[p]
             return memo[i]
+
+        def is_excluded(i: int) -> bool:
+            c = sources.choices[row_of[i]]
+            return c.excluded and not c.disabled and owner(i) is not None
 
         def is_active(i: int) -> bool:
             c = sources.choices[row_of[i]]
@@ -691,16 +723,24 @@ def interactive(
             )
 
     def plan() -> Plan:
-        return resolve(entries, pairs, parents, picked_entries(), targets.selected())
+        return resolve(
+            entries,
+            pairs,
+            parents,
+            picked_entries(),
+            targets.selected(),
+            picked_excluded(),
+        )
 
     def selected_size() -> str:
-        # The outermost paths taken: everything nested is inside them.
-        active = set(picked_entries())
-        add = [i for i in active if owner_of(i, parents, active) is None]
-        return total_cell(add).plain.replace("—", "0 B")
-
-    def pending() -> bool:
-        return any(not m.done for m in [*probe.sources.values(), *probe.dests.values()])
+        # The outermost paths taken (everything nested is inside them), minus
+        # the outermost excluded ones.
+        active, excluded = set(picked_entries()), set(picked_excluded())
+        add = [i for i in active if owner_of(i, parents, active, excluded) is None]
+        sub = [
+            x for x in excluded if owner_of(x, parents, active, excluded) is not None
+        ]
+        return total_cell(add, sub).plain.replace("—", "0 B")
 
     def status() -> tuple[str, str | None]:
         ns = len(sources.selected())
@@ -735,7 +775,7 @@ def interactive(
         lines = [f"[x] {op_line(x, name)}"]
         left = _left_out(x, entries[i])
         if left:
-            lines.append(f"      without (backed up on their own): {'  '.join(left)}")
+            lines.append(f"      without: {'  '.join(left)}")
         if commands:
             lines += [
                 f"      {c}" if c.startswith("#") else f"      $ {c}"
@@ -764,15 +804,20 @@ def interactive(
             fmt = e.compress or "none (mirror only)"
             lines = [f"{e.src}   format: {fmt}   size: {size_cell(i).plain}"]
             c = sources.choices[row]
-            if c.implied and c.split:
+            if c.implied and c.excluded:
+                lines.append(
+                    f"Excluded: left out of {c.implied}'s backup, and not backed up."
+                    " Press e to include it again."
+                )
+            elif c.implied and c.split:
                 lines.append(
                     f"Backed up on its own, and left out of {c.implied}'s backup."
-                    " Double-press space to merge it back."
+                    " Press s to merge it back."
                 )
             elif c.implied:
                 lines.append(
                     f"Part of {c.implied}'s backup, which is selected."
-                    " Double-press space to back it up on its own."
+                    " Press s to back it up on its own, or e to exclude it."
                 )
             if e.excludes:
                 lines.append("exclude: " + "  ".join(describe(p) for p in e.excludes))
@@ -787,9 +832,35 @@ def interactive(
             lines[0] += f", delete: {'yes' if d.spec.delete else 'no'}"
         if d.error:
             lines.append(f"Unavailable: {d.error}")
+        if not targets.choices[row].selected:
+            lines.append("Not selected; if it were:")
         lines.append("")
+        # What the selected sources do here, one line per backup: as if this
+        # destination were selected, so the plan can be read before choosing it.
+        dp = resolve(
+            entries, pairs, parents, picked_entries(), [row], picked_excluded()
+        )
         for i, e in enumerate(entries):
-            lines += pair_lines(p, i, row, e.name, commands=False)
+            what, x = dp.at.get((i, row), (None, None))
+            if what == "run":
+                lines.append(op_line(x, e.name))
+                left = _left_out(x, e)
+                if left:
+                    lines.append(f"      without: {'  '.join(left)}")
+                inside = [
+                    entries[k].src.relative_to(e.src).as_posix()
+                    for k in range(len(entries))
+                    if dp.at.get((k, row)) == ("covered", i)
+                ]
+                if inside:
+                    lines.append(f"      includes: {', '.join(inside)}")
+            elif what == "skip" and not str(x).startswith("excluded from"):
+                lines.append(f"{e.name}: skip, {x}")  # excluded: in a "without"
+        others = [e.name for i, e in enumerate(entries) if (i, row) not in dp.at]
+        if len(others) == len(entries):
+            lines.append("No source selected.")
+        elif others:
+            lines.append(f"not selected: {', '.join(others)}")
         return lines
 
     def expected(e: PathEntry) -> int | None:
@@ -808,8 +879,9 @@ def interactive(
         details=details,
         status=status,
         console=console,
-        # Redraw when a measurement arrives, and animate spinners meanwhile.
-        live=lambda: (probe.version, spinner() if pending() else None),
+        # Redraw only when a measurement arrives: no animation, so the screen
+        # stays still and a mouse selection in the terminal is not cleared.
+        live=lambda: probe.version,
         refresh=refresh,
     )
     try:

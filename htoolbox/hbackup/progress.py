@@ -22,7 +22,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-from .sizes import human, spinner
+from .sizes import human
 
 _PERCENT = re.compile(r"(\d{1,3})%")
 _SPLIT = re.compile(rb"[\r\n]+")
@@ -284,7 +284,7 @@ def render(rep: LiveReporter, max_rows: int) -> tuple[Panel, int]:
     for t in tasks[top : top + task_rows]:
         op = t.op
         if t.state == "running":
-            icon = Text(spinner(), style="yellow")
+            icon = Text("▶", style="yellow")
         elif t.state == "pending" and rep.closed:
             icon = Text(*_ICONS["not run"])
         else:

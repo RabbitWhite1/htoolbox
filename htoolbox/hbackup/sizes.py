@@ -9,17 +9,10 @@ import os
 import shlex
 import subprocess
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from .patterns import Pattern, find_prune
-
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-
-def spinner() -> str:
-    return SPINNER[int(time.monotonic() * 10) % len(SPINNER)]
 
 
 def human(n: int) -> str:

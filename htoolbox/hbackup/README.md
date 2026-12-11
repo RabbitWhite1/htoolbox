@@ -51,8 +51,10 @@ matched by `--path` and destinations given as `DEST` arguments. Rows that
 cannot be used (a missing source, a missing or unreachable destination) are
 greyed out, with the reason in the details pane.
 
-Sizes load in the background while you choose, with a spinner until each
-arrives:
+Sizes load in the background while you choose, shown as `…` until each
+arrives. Nothing on the screen is animated: it is redrawn only when you press
+a key, resize the window, or a measurement arrives, so selecting text with the
+mouse is not interrupted.
 
 - **Source size** is the total of what the backup would hold, from the same
   `find` listing archives use, so it leaves out the same exclusions as the
@@ -64,11 +66,12 @@ arrives:
 
 | Key | Action |
 | --- | --- |
-| `↑`/`↓`, `j`/`k` | Move; crosses the divider between the lists |
-| `Tab`/`Shift-Tab`, `←`/`→`, `h`/`l` | Jump to the other list |
-| `PgUp`/`PgDn`, `Home`/`End`, `g`/`G` | Move within the list |
+| `↑`/`↓`, `j`/`k` | Move; crosses the divider between the lists, and from the last row into the details pane |
+| `Tab`/`Shift-Tab`, `←`/`→`, `h`/`l` | Jump to the other list, or the details pane |
+| `PgUp`/`PgDn`, `Home`/`End`, `g`/`G` | Move within the list; in the details pane, scroll it |
 | `space` / `x` | Toggle the focused row; on a prefix row, all paths under it |
-| `space` `space` (quickly) | On a greyed row (inside a selected path): back it up on its own, or merge it back |
+| `s` | On a greyed row (inside a selected path): back it up on its own, or merge it back |
+| `e` | On a greyed row: exclude it from the selected path around it, or include it again |
 | `a` | Select the whole list; press again to deselect it |
 | `i` | Invert the list's selection |
 | `enter` | Run the selected pairs |
@@ -76,7 +79,21 @@ arrives:
 
 The details pane describes the focused row. For a source, it shows its excludes
 and what happens at each destination, with the exact commands for the selected
-ones. For a destination, it shows what each source would become there.
+ones. For a destination, it shows the backups the selected sources make there
+(even before the destination itself is selected): one line each, with what
+each leaves out (`without:`) and the nested paths it holds (`includes:`), then
+the sources not selected. The pane uses the room the lists leave free; if its
+text still does not fit, its last line says how many lines are hidden, and its
+title which lines are shown.
+
+To scroll it, move into it: `↓` from the last destination, or `Tab`. Its
+border lights up; `↑`/`↓` scroll a line, `PgUp`/`PgDn` a page, `Home`/`End` to
+either end, and `↑` at the top (or `Tab`) goes back to the lists. The mouse
+wheel scrolls whatever has focus: hbackup turns on the terminal's alternate
+scroll mode, in which the wheel sends `↑`/`↓` on a full-screen program, while
+the terminal's own mouse selection keeps working. Many terminals do this by
+default; hbackup leaves the mode on when it exits, so as not to turn off a
+terminal's default.
 
 ### Nested paths
 
@@ -90,15 +107,26 @@ in it are greyed out as a dim `[x]`: they are part of `A`'s backup (one
 `A.tar.zst`, or one mirror of `A`) and cannot be toggled. Deselect `A` to pick
 `A/b` alone; the nested rows come back with the state they had.
 
-**A quick double press of space on a greyed row splits it out**: it is marked
+**Press `s` on a greyed row to split it out**: it is marked
 `[s] … own backup`, gets its own backup (`A/b.tar.zst`), and `A`'s backup
-leaves it out. Another double press merges it back. A single press only shows
-a hint, so this does not happen by accident.
+leaves it out. Press `s` again to merge it back. Space on a greyed row only
+shows a hint.
+
+| Rows | Result for a pack destination |
+| --- | --- |
+**Press `e` on a greyed row to exclude it**: it is marked `[e]` with its path
+struck through, left out of `A`'s backup, and not backed up on its own
+either. Press `e` again to include it. On a mirror destination, an existing copy of an excluded
+path is left alone (rsync's `--delete` never removes excluded paths), so this
+is how to sync the rest of `A` without touching `A/b`. Rows nested inside an
+excluded one are no longer part of `A`'s backup: they become ordinary rows you
+can select on their own.
 
 | Rows | Result for a pack destination |
 | --- | --- |
 | `A` selected | `A.tar.zst`, with `A/b` inside |
 | `A` selected, `A/b` split out | `A.tar.zst` without `A/b`, and `A/b.tar.zst` |
+| `A` selected, `A/b` excluded | `A.tar.zst` without `A/b`; `A/b` not backed up |
 | `A` not selected, `A/b` selected | `A/b.tar.zst` alone |
 
 This works at every level: a path nested in a split-out one is part of that
@@ -111,15 +139,15 @@ includes. For a mirror destination, splitting out changes nothing on disk:
 Without the selector (`-y`, `--no-tui`, `-n`), every path is selected and none
 is split out, so only the outermost paths run. The details pane, and the `-n`
 plan, show which paths are `included` in another, and which are backed up
-`without` some nested paths that have their own backup. The selected size in
-the header counts nested paths once.
+`without` some nested paths (backed up on their own, or excluded). The selected
+size in the header counts nested paths once, and leaves out excluded ones.
 
 ### Running
 
 Enter starts the backup without leaving the screen. The lists stay as they
 were, frozen, and a progress panel replaces the details pane:
 
-- One row per operation: pending `·`, running (spinner), `✔` done or written,
+- One row per operation: pending `·`, running `▶`, `✔` done or written,
   `=` unchanged, `!` warning, `✘` failed or aborted, with its elapsed time.
 - The running row shows its stage (syncing, archiving, hashing, comparing,
   copying) and a progress bar. For mirrors and remote copies the bar follows
@@ -127,6 +155,8 @@ were, frozen, and a progress panel replaces the details pane:
   plain `tar` archive it compares the archive's size with the measured source
   size. Where the total is unknown (compressed archives), the bar pulses and
   the bytes written are shown.
+- The panel is redrawn once a second while the backup runs, and not at all
+  once it has finished, so text can be selected with the mouse.
 - The last few messages (warnings, and the final lines of a failing command)
   are shown under the rows.
 
